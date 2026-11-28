@@ -1,0 +1,13 @@
+node_modules/
+dist/
+*.local
+.env
+.env.*
+!.env.example
+TEMPO_SPEC.md
+*assessment*.pdf
+*assessment*.docx
+.implementation-log.md
+playwright-report/
+test-results/
+*.log
