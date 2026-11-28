@@ -14,7 +14,7 @@ export function ToggleList({ legend, items, value, onChange }: {
   </fieldset>
 }
 
-export function Modal({ title, children, close, drawer = false }: { title: string; children: ReactNode; close: () => void; drawer?: boolean }) {
+export function Modal({ title, children, close, drawer = false, className = '' }: { title: string; children: ReactNode; close: () => void; drawer?: boolean; className?: string }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const element = dialog.current!
@@ -26,9 +26,9 @@ export function Modal({ title, children, close, drawer = false }: { title: strin
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus()
     }
   }, [])
-  return <dialog ref={dialog} className={drawer ? 'drawer' : 'modal'} aria-label={title}
+  return <dialog ref={dialog} className={`${drawer ? 'drawer' : 'modal'} ${className}`} aria-label={title}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); close() }}>
-    <header className="dialog-head"><h2>{title}</h2><button className="icon-button" aria-label="Close dialog" onClick={close}><X size={20} /></button></header>
+    <header className="dialog-head"><h2>{title}</h2><button className="icon-button" aria-label="Close dialog" title="Close dialog (Escape)" onClick={close}><X size={20} /></button></header>
     {children}
   </dialog>
 }

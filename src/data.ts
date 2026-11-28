@@ -4,9 +4,13 @@ import type { Board, Draft, Named, Status, Task } from './domain'
 
 const url = import.meta.env.VITE_SUPABASE_URL
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY
-export const client = url && key ? createClient(url, key) : null
+function configuredClient() {
+  if (!url || !key) return null
+  try { return createClient(url, key) } catch { return null }
+}
+export const client = configuredClient()
 function database() {
-  if (!client) throw new Error('Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in .env.local and restart Tempo.')
+  if (!client) throw new Error('Set a valid VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in .env.local and restart Tempo.')
   return client
 }
 function checked<T>({ data, error }: { data: T; error: { message: string } | null }) {
@@ -80,6 +84,18 @@ export async function addComment(user: string, task: string, body: string) {
 }
 export type Comment = { id: string; body: string; created_at: string }
 export type Activity = { id: string; event_type: string; before_state: Record<string, unknown> | null; after_state: Record<string, unknown> | null; created_at: string }
+export type WorkspaceActivity = Activity & { task_id: string }
+export async function loadActivity(since: string, until: string): Promise<WorkspaceActivity[]> {
+  const events: WorkspaceActivity[] = []
+  for (let offset = 0; ; offset += 500) {
+    const page = checked(await database().from('task_activity')
+      .select('id,task_id,event_type,before_state,after_state,created_at')
+      .gte('created_at', since).lt('created_at', until).order('sequence', { ascending: false })
+      .range(offset, offset + 499).returns<WorkspaceActivity[]>()) ?? []
+    events.push(...page)
+    if (page.length < 500) return events
+  }
+}
 export async function loadDetails(task: string) {
   const [comments, activity] = await Promise.all([
     database().from('comments').select('id,body,created_at').eq('task_id', task).order('created_at').order('id').returns<Comment[]>(),
@@ -87,3 +103,6 @@ export async function loadDetails(task: string) {
   ])
   return { comments: checked(comments) ?? [], activity: checked(activity) ?? [] }
 }
+
+export const liveData = { loadBoard, saveTask, moveTask, changeDependency, removeTask, saveNamed, removeNamed, addComment, loadDetails, loadActivity }
+export type WorkspaceData = typeof liveData

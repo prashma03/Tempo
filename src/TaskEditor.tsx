@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
+import { ChevronRight, Plus, Trash2 } from 'lucide-react'
 import { Modal, ToggleList } from './Controls'
 import { addComment, changeDependency, loadDetails, removeTask, saveTask } from './data'
-import type { Activity } from './data'
+import type { Activity, WorkspaceData } from './data'
 import { dependencyError, errorText, priorities, statusName, statuses, validateTask } from './domain'
 import type { Board, Draft, Mutate, Status, Task } from './domain'
 
@@ -40,8 +40,9 @@ function activityText(event: Activity, board: Board) {
   return [move, ...edits].filter(Boolean).join('. ') || 'Edited task'
 }
 
-export function TaskEditor({ task, status, board, user, busy, blocked, mutate, close }: {
+export function TaskEditor({ task, status, board, user, busy, blocked, mutate, close, repository, initialDelete, onComplete }: {
   task?: Task; status: Status; board: Board; user: string; busy: boolean; blocked: boolean; mutate: Mutate; close: () => void
+  repository?: WorkspaceData; initialDelete?: boolean; onComplete?: () => void
 }) {
   const taskId = task?.id
   const [draft, setDraft] = useState<Draft>(task ? {
@@ -56,7 +57,7 @@ export function TaskEditor({ task, status, board, user, busy, blocked, mutate, c
   const [tab, setTab] = useState<'Details' | 'Comments' | 'Activity'>('Details')
   const [comment, setComment] = useState('')
   const [prerequisite, setPrerequisite] = useState('')
-  const [confirm, setConfirm] = useState<'delete' | 'complete' | null>(null)
+  const [confirm, setConfirm] = useState<'delete' | 'complete' | null>(initialDelete ? 'delete' : null)
   const prerequisites = board.dependencies.filter(edge => edge.task_id === taskId)
   const dependents = board.dependencies.filter(edge => edge.prerequisite_id === taskId)
   const currentMembers = members.filter(id => board.members.some(member => member.id === id))
@@ -65,7 +66,7 @@ export function TaskEditor({ task, status, board, user, busy, blocked, mutate, c
   useEffect(() => {
     if (!taskId) return
     let current = true
-    void loadDetails(taskId).then(data => {
+    void (repository?.loadDetails ?? loadDetails)(taskId).then(data => {
       if (current) {
         setDetails(data)
         setDetailsError('')
@@ -74,7 +75,7 @@ export function TaskEditor({ task, status, board, user, busy, blocked, mutate, c
       if (current) setDetailsError(errorText(failure))
     })
     return () => { current = false }
-  }, [taskId, detailVersion])
+  }, [taskId, detailVersion, repository])
   async function update(operation: () => Promise<unknown>, message: string, after?: () => void, optimistic?: Board) {
     setError('')
     try {
@@ -93,7 +94,10 @@ export function TaskEditor({ task, status, board, user, busy, blocked, mutate, c
       assignments: [...board.assignments.filter(link => link.task_id !== taskId), ...currentMembers.map(member_id => ({ member_id, task_id: task.id }))],
       tags: [...board.tags.filter(link => link.task_id !== taskId), ...currentLabels.map(label_id => ({ label_id, task_id: task.id }))],
     } : undefined
-    void update(() => saveTask(taskId ?? null, payload, currentMembers, currentLabels), task ? 'Task updated.' : 'Task created.', close, optimistic)
+    void update(() => (repository?.saveTask ?? saveTask)(taskId ?? null, payload, currentMembers, currentLabels), task ? 'Task updated.' : 'Task created.', () => {
+      if (payload.status === 'done' && task?.status !== 'done') onComplete?.()
+      close()
+    }, optimistic)
   }
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -106,9 +110,21 @@ export function TaskEditor({ task, status, board, user, busy, blocked, mutate, c
     if (!taskId || !prerequisite) return
     const validation = dependencyError(board.dependencies, taskId, prerequisite)
     if (validation) { setError(validation); return }
-    void update(() => changeDependency(taskId, prerequisite, true), 'Prerequisite added.', () => setPrerequisite(''))
+    void update(() => (repository?.changeDependency ?? changeDependency)(taskId, prerequisite, true), 'Prerequisite added.', () => setPrerequisite(''))
   }
-  return <Modal drawer title={task ? 'Task details' : 'New task'} close={() => { if (!busy) close() }}>
+  const confirmation = confirm && <Modal title={confirm === 'delete' ? 'Delete this task?' : 'Complete blocked task?'}
+    close={() => { if (!busy) { if (initialDelete) close(); else setConfirm(null) } }}>
+    <div className="modal-body stack"><p>{confirm === 'delete' ? 'This permanently removes the task and its related comments and links.' : 'This task still has unfinished prerequisites.'}</p>
+      {initialDelete && error && <p className="error" role="alert">{error}</p>}
+      <button className="primary" disabled={busy} onClick={() => {
+        if (!initialDelete) setConfirm(null)
+        if (confirm === 'delete' && taskId) void update(() => (repository?.removeTask ?? removeTask)(taskId), 'Task deleted.', close)
+        else save()
+      }}>{confirm === 'delete' ? 'Confirm deletion' : 'Move to Done'}</button></div>
+  </Modal>
+  if (initialDelete) return confirmation
+  return <Modal drawer={!!task} className={task ? undefined : 'quick-create'} title={task ? 'Task details' : 'New task'} close={() => { if (!busy) close() }}>
+    <div className="editor-breadcrumb"><span>Board</span><ChevronRight size={14} /><strong>{statusName[task?.status ?? status]}</strong></div>
     {task && <div className="drawer-tabs" role="group" aria-label="Task sections">
       {(['Details', 'Comments', 'Activity'] as const).map(name => <button key={name} className={tab === name ? 'selected' : ''} aria-pressed={tab === name}
         onClick={() => { setTab(name); setError('') }}>{name}{name === 'Comments' && board.counts[task.id] ? ` (${board.counts[task.id]})` : ''}</button>)}
@@ -128,7 +144,8 @@ export function TaskEditor({ task, status, board, user, busy, blocked, mutate, c
             <ToggleList legend="Assignees" items={board.members} value={currentMembers} onChange={setMembers} />
             <ToggleList legend="Labels" items={board.labels} value={currentLabels} onChange={setLabels} />
           </div>
-          <div className="form-actions"><button className="primary" disabled={busy}>{busy ? 'Saving…' : task ? 'Save task' : 'Create task'}</button>
+          <div className="form-actions">{!task && <button className="secondary" type="button" disabled={busy} onClick={close}>Cancel</button>}
+            <button className="primary" disabled={busy}>{busy ? 'Saving…' : task ? 'Save task' : 'Create task'}</button>
             {task && <button className="secondary danger" type="button" disabled={busy} onClick={() => setConfirm('delete')}><Trash2 size={16} /> Delete</button>}</div>
         </form>
         {task && <section className="dependencies">
@@ -138,7 +155,7 @@ export function TaskEditor({ task, status, board, user, busy, blocked, mutate, c
           {prerequisites.length ? <ul>{prerequisites.map(edge => {
             const item = board.tasks.find(candidate => candidate.id === edge.prerequisite_id)
             return <li key={edge.prerequisite_id}><div>{item?.title}<small>{item && statusName[item.status]}</small></div>
-              <button className="secondary" disabled={busy} onClick={() => void update(() => changeDependency(task.id, edge.prerequisite_id, false), 'Prerequisite removed.')} aria-label={`Remove prerequisite ${item?.title ?? ''}`}>Remove</button></li>
+              <button className="secondary" disabled={busy} onClick={() => void update(() => (repository?.changeDependency ?? changeDependency)(task.id, edge.prerequisite_id, false), 'Prerequisite removed.')} aria-label={`Remove prerequisite ${item?.title ?? ''}`}>Remove</button></li>
           })}</ul> : <p>No prerequisites.</p>}
           <div className="inline-form"><select aria-label="Select prerequisite" value={prerequisite} onChange={event => setPrerequisite(event.target.value)}>
             <option value="">Select a task</option>{board.tasks.filter(item => item.id !== taskId && !prerequisites.some(edge => edge.prerequisite_id === item.id)).map(item => <option value={item.id} key={item.id}>{item.title}</option>)}
@@ -153,7 +170,7 @@ export function TaskEditor({ task, status, board, user, busy, blocked, mutate, c
       {tab !== 'Details' && detailsError && <div className="banner" role="alert"><p>{detailsError}</p><button className="secondary" onClick={() => { setDetailsError(''); refreshDetails(version => version + 1) }}>Retry</button></div>}
       {tab !== 'Details' && !details && !detailsError && <p role="status">Loading {tab.toLowerCase()}…</p>}
       {tab === 'Comments' && task && <>
-        <form className="stack" onSubmit={event => { event.preventDefault(); if (comment.trim()) void update(() => addComment(user, task.id, comment), 'Comment posted.', () => setComment('')) }}>
+        <form className="stack" onSubmit={event => { event.preventDefault(); if (comment.trim()) void update(() => (repository?.addComment ?? addComment)(user, task.id, comment), 'Comment posted.', () => setComment('')) }}>
           <label>New comment<textarea required rows={3} maxLength={4000} value={comment} onChange={event => setComment(event.target.value)} /></label>
           <button className="primary" disabled={busy || !comment.trim()}>Post comment</button>
         </form>
@@ -165,14 +182,6 @@ export function TaskEditor({ task, status, board, user, busy, blocked, mutate, c
         <ol className="timeline">{details?.activity.map(item => <li key={item.id}><strong>{activityText(item, board)}</strong> {stamp(item.created_at)}</li>)}</ol>
       </>}
     </div>
-    {confirm && <Modal title={confirm === 'delete' ? 'Delete this task?' : 'Complete blocked task?'} close={() => setConfirm(null)}>
-      <div className="modal-body stack"><p>{confirm === 'delete' ? 'This permanently removes the task and its related comments and links.' : 'This task still has unfinished prerequisites.'}</p>
-        <button className="primary" disabled={busy} onClick={() => {
-          const action = confirm
-          setConfirm(null)
-          if (action === 'delete' && taskId) void update(() => removeTask(taskId), 'Task deleted.', close)
-          else save()
-        }}>{confirm === 'delete' ? 'Confirm deletion' : 'Move to Done'}</button></div>
-    </Modal>}
+    {confirmation}
   </Modal>
 }

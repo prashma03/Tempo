@@ -2,6 +2,8 @@
 
 Tempo is a single-workspace Kanban app with anonymous Supabase authentication, task dependencies, and explainable recommendations.
 
+To explore without configuration, run `npm install` (or `npm ci`), then `npm run dev` and open `/?workspace=demo` on the printed development URL. A deployed instance supports the same demo link. The default URL starts the Supabase guest workspace.
+
 ## Local setup
 
 1. Install Node.js 24 and run `npm ci`.
@@ -18,6 +20,9 @@ Clearing browser storage or switching devices can remove access to a guest works
 - Add members and custom labels, assign multiple values per task, and search titles. Filters combine across dimensions. The workspace summary uses the full board.
 - Post chronological comments and inspect task activity. Due dates use the browser's local calendar. Blocked tasks require confirmation before moving to Done.
 - Add prerequisites in task details. A task is blocked when it is open and any direct prerequisite is open. Completing or reopening a prerequisite immediately changes the derived board state.
+- Open the command palette with Ctrl/Cmd+K to search tasks and run workspace commands, press N to quick-create a task, or press ? for the shortcut reference. Use a card’s action button or right-click it to open, move, or delete it. A move toast offers undo until dismissed or replaced.
+- Switch between the live guest workspace and release demo from the workspace menu. The guest profile offers a skippable tour, and Settings controls sidebar collapse, card density, and demo reset.
+- The notification center lists actual overdue tasks and high-priority tasks due soon. Read state and display preferences are stored locally in the browser.
 
 ## Architecture
 
@@ -26,6 +31,10 @@ React and Vite render the board, task drawer, directories and Pulse. The data la
 PostgreSQL RLS scopes every table to `auth.uid()`. Composite foreign keys enforce ownership across relationships. Task saves update assignments and labels in a single transaction. Board moves use midpoints and reindex transactionally if positions become too close. Activity triggers write snapshots atomically with changes. Dependency RPCs serialize writes per guest with a transaction advisory lock and use a recursive query to prevent new cycles. The frontend checks for the same cycles with a visited-set graph traversal.
 
 Pulse ranks open tasks with no unfinished prerequisites. It adds priority points (high 30, normal 15, low 5), urgency points (overdue 40, today 30, 1–3 days 20, 4–7 days 10), 5 points per directly unblocked task up to 30, and 2 points per unique reachable unfinished downstream task up to 15. Earlier due date, creation time and task ID break ties. The view separately lists bottlenecks and deadline attention.
+
+Momentum reads the last 14 local calendar days of RLS-protected task activity and counts transitions into and out of Done. Reordering, edits, and seeded example statuses contribute zero. When there are no qualifying transitions, Pulse explains how to start collecting data.
+
+The demo uses a separate data adapter and storage namespace. Its realistic release tasks start with empty activity history. Demo writes never go to Supabase, and demo data cannot appear in the live guest board. The demo uses local browser storage and falls back to tab memory if storage is unavailable.
 
 ## Verification
 
